@@ -249,11 +249,14 @@ void	 agent_cleanup_stale(const char *, int);
 
 struct notifier_ctx;
 
-char	*read_passphrase(const char *, int);
+char	*read_passphrase(const char *prompt, int flags);
+char	*read_passphrase_with_message(const char *message, const char *prompt, int flags);
 int	 ask_permission(const char *, ...) __attribute__((format(printf, 1, 2)));
 struct notifier_ctx *notify_start(int, const char *, ...)
 	__attribute__((format(printf, 2, 3)));
-void	notify_complete(struct notifier_ctx *, const char *, ...)
+void	notify_wait(struct notifier_ctx *ctx, int terminate, const char *fmt, ...)
+	__attribute__((format(printf, 3, 4)));
+void	notify_complete(struct notifier_ctx *ctx, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)));
 
 #define MINIMUM(a, b)	(((a) < (b)) ? (a) : (b))

@@ -1942,9 +1942,10 @@ input_userauth_info_req(int type, u_int32_t seq, struct ssh *ssh)
 {
 	Authctxt *authctxt = ssh->authctxt;
 	char *name = NULL, *inst = NULL, *lang = NULL, *prompt = NULL;
-	char *display_prompt = NULL, *response = NULL;
+	char *display_message = NULL, *display_prompt = NULL, *response = NULL;
 	u_char echo = 0;
 	u_int num_prompts, i;
+	struct notifier_ctx *notifier = NULL;
 	int r;
 
 	debug2_f("entering");
@@ -1959,9 +1960,9 @@ input_userauth_info_req(int type, u_int32_t seq, struct ssh *ssh)
 	    (r = sshpkt_get_cstring(ssh, &lang, NULL)) != 0)
 		goto out;
 	if (strlen(name) > 0)
-		logit("%s", name);
+		display_message = xstrdup(name);
 	if (strlen(inst) > 0)
-		logit("%s", inst);
+		xextendf(&display_message, "\n", "%s", inst);
 
 	if ((r = sshpkt_get_u32(ssh, &num_prompts)) != 0)
 		goto out;
@@ -1976,6 +1977,11 @@ input_userauth_info_req(int type, u_int32_t seq, struct ssh *ssh)
 		goto out;
 
 	debug2_f("num_prompts %d", num_prompts);
+	if (num_prompts == 0) {
+		if (!(notifier = notify_start(0, "%s", display_message)))
+			goto out;
+		notify_wait(notifier, 0, NULL);
+	}
 	for (i = 0; i < num_prompts; i++) {
 		if ((r = sshpkt_get_cstring(ssh, &prompt, NULL)) != 0 ||
 		    (r = sshpkt_get_u8(ssh, &echo)) != 0)
@@ -1984,7 +1990,7 @@ input_userauth_info_req(int type, u_int32_t seq, struct ssh *ssh)
 		    authctxt->server_user, options.host_key_alias ?
 		    options.host_key_alias : authctxt->host, prompt) == -1)
 			fatal_f("asmprintf failed");
-		response = read_passphrase(display_prompt, echo ? RP_ECHO : 0);
+		response = read_passphrase_with_message(display_message, display_prompt, echo ? RP_ECHO : 0);
 		if ((r = sshpkt_put_cstring(ssh, response)) != 0)
 			goto out;
 		freezero(response, strlen(response));
@@ -2001,6 +2007,7 @@ input_userauth_info_req(int type, u_int32_t seq, struct ssh *ssh)
 	if (response)
 		freezero(response, strlen(response));
 	free(prompt);
+	free(display_message);
 	free(display_prompt);
 	free(name);
 	free(inst);

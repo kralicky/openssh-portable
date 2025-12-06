@@ -120,7 +120,13 @@ ssh_askpass(char *askpass, const char *msg, const char *env_hint)
 char *
 read_passphrase(const char *prompt, int flags)
 {
-	char cr = '\r', *askpass = NULL, *ret, buf[1024];
+	return read_passphrase_with_message(NULL, prompt, flags);
+}
+
+char *
+read_passphrase_with_message(const char *message, const char *prompt, int flags)
+{
+	char cr = '\r', *askpass = NULL, *askpass_prompt = NULL, *ret, buf[1024];
 	int rppflags, ttyfd, use_askpass = 0, allow_askpass = 0;
 	const char *askpass_hint = NULL;
 	const char *s;
@@ -177,7 +183,18 @@ read_passphrase(const char *prompt, int flags)
 			askpass = _PATH_SSH_ASKPASS_DEFAULT;
 		if ((flags & RP_ASK_PERMISSION) != 0)
 			askpass_hint = "confirm";
-		if ((ret = ssh_askpass(askpass, prompt, askpass_hint)) == NULL)
+		if (message) {
+			askpass_prompt = xstrdup(message);
+			if (prompt)
+				xextendf(&askpass_prompt, "\n", "%s", prompt);
+			else {
+				askpass_hint = "none";
+			}
+		} else
+			askpass_prompt = xstrdup(prompt ? prompt : "");
+		ret = ssh_askpass(askpass, askpass_prompt, askpass_hint);
+		freezero(askpass_prompt, strlen(askpass_prompt));
+		if (ret == NULL)
 			if (!(flags & RP_ALLOW_EOF))
 				return xstrdup("");
 		return ret;
@@ -296,21 +313,18 @@ notify_start(int force_askpass, const char *fmt, ...)
 	return ret;
 }
 
-void
-notify_complete(struct notifier_ctx *ctx, const char *fmt, ...)
+static void
+vnotify_wait(struct notifier_ctx *ctx, int terminate, const char *fmt, va_list args)
 {
 	int ret;
 	char *msg = NULL;
-	va_list args;
 
 	if (ctx != NULL && fmt != NULL && ctx->pid == -1) {
 		/*
 		 * notify_start wrote to stderr, so send conclusion message
 		 * there too
 		*/
-		va_start(args, fmt);
 		xvasprintf(&msg, fmt, args);
-		va_end(args);
 		writemsg(msg);
 		free(msg);
 	}
@@ -319,7 +333,8 @@ notify_complete(struct notifier_ctx *ctx, const char *fmt, ...)
 		free(ctx);
 		return;
 	}
-	kill(ctx->pid, SIGTERM);
+	if (terminate)
+		kill(ctx->pid, SIGTERM);
 	while ((ret = waitpid(ctx->pid, NULL, 0)) == -1) {
 		if (errno != EINTR)
 			break;
@@ -328,4 +343,22 @@ notify_complete(struct notifier_ctx *ctx, const char *fmt, ...)
 		fatal_f("waitpid: %s", strerror(errno));
 	ssh_signal(SIGCHLD, ctx->osigchld);
 	free(ctx);
+}
+
+void
+notify_wait(struct notifier_ctx *ctx, int terminate, const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	vnotify_wait(ctx, terminate, fmt, args);
+	va_end(args);
+}
+
+
+void
+notify_complete(struct notifier_ctx *ctx, const char *fmt, ...) {
+	va_list args;
+	va_start(args, fmt);
+	vnotify_wait(ctx, 0, fmt, args);
+	va_end(args);
 }
